@@ -50,6 +50,9 @@ namespace StreamChat.Core.StatefulModels
 
         public event StreamMessageDeleteHandler MessageDeleted;
 
+        // See IStreamChannel.MessageLocallyEvicted.
+        public event StreamChannelMessageHandler MessageLocallyEvicted;
+
         public event StreamMessageReactionHandler ReactionAdded;
 
         public event StreamMessageReactionHandler ReactionRemoved;
@@ -240,6 +243,55 @@ namespace StreamChat.Core.StatefulModels
             }
 
             return streamMessage;
+        }
+
+        // See IStreamChannel.MaxLocalMessages for the full eviction contract.
+        public int MaxLocalMessages
+        {
+            get => _maxLocalMessagesOverride >= 0
+                ? _maxLocalMessagesOverride
+                : LowLevelClient.Config.MaxChannelMessages;
+            set
+            {
+                _maxLocalMessagesOverride = value;
+                // Applying a (possibly restored) positive cap trims immediately — this is the
+                // integrator's hook for "release a suspended cap and bound the list now."
+                EnforceLocalMessageWindow();
+            }
+        }
+
+        // -1 = "inherit LowLevelClient.Config.MaxChannelMessages" (see property above).
+        private int _maxLocalMessagesOverride = -1;
+
+        // Evicts the oldest messages by CreatedAt until Messages fits MaxLocalMessages.
+        // Called from InternalAppendOrUpdateMessage (live appends) and the MaxLocalMessages setter
+        // ONLY — never from the channel-query merge paths (UpdateFromDto / LoadOlderMessagesAsync),
+        // so backscrolled history pages survive until the next live message. Oldest is found by
+        // scanning CreatedAt rather than trusting list order: query merges append pages at the tail
+        // before SortMessagesByCreatedAt runs, so position is not a safe proxy for age.
+        private void EnforceLocalMessageWindow()
+        {
+            int cap = MaxLocalMessages;
+            if (cap <= 0)
+            {
+                return;
+            }
+            while (_messages.Count > cap)
+            {
+                StreamMessage oldest = _messages[0];
+                for (int i = 1; i < _messages.Count; i++)
+                {
+                    if (_messages[i].CreatedAt < oldest.CreatedAt)
+                    {
+                        oldest = _messages[i];
+                    }
+                }
+                // Cache first, then the list — same order as HandleMessageDeletedEvent's
+                // hard-delete path.
+                Cache.Messages.Remove(oldest);
+                _messages.Remove(oldest);
+                MessageLocallyEvicted?.Invoke(this, oldest);
+            }
         }
 
         public async Task LoadOlderMessagesAsync()
@@ -961,6 +1013,12 @@ namespace StreamChat.Core.StatefulModels
                 //StreamTodo: test this more. One way is to toggle Ethernet on PC and send messages from Android client
                 _messages.Sort(MessageCreatedAtComparer.Instance);
             }
+
+            // Bound the local window BEFORE raising MessageReceived, so subscribers
+            // reading Messages from their handler already see the capped list. Degenerate case: a
+            // message older than the entire retained window can evict itself here; MessageReceived
+            // still fires for it (the message DID arrive — it just isn't retained).
+            EnforceLocalMessageWindow();
 
             MessageReceived?.Invoke(this, streamMessage);
             return true;

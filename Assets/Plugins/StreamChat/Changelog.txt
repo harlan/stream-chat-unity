@@ -1,3 +1,8 @@
+Unreleased:
+Features:
+
+* Add a local message-window cap so long-lived watched channels no longer grow memory without bound. IStreamClientConfig.MaxChannelMessages sets the client-wide default (0 = unlimited, the existing behavior) and IStreamChannel.MaxLocalMessages overrides it per channel (negative = inherit the config default; assigning a positive value trims immediately). When a live message is appended and the list exceeds the cap, the SDK evicts the OLDEST messages by CreatedAt — never by list position — from IStreamChannel.Messages and the client message cache, before MessageReceived is raised, and raises IStreamChannel.MessageLocallyEvicted for each. Channel-query merges (LoadOlderMessagesAsync pages, initial state) never evict, so paged-in history survives until the next live message. Local memory management only: server history is unaffected, and because eviction always removes the oldest messages the cached window stays contiguous — evicted ranges are simply re-fetched by LoadOlderMessagesAsync, which pages backwards from the oldest message still in memory.
+
 v5.7.0:
 Features:
 

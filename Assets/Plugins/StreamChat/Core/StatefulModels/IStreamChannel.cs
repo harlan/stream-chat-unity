@@ -30,6 +30,14 @@ namespace StreamChat.Core.StatefulModels
         event StreamMessageDeleteHandler MessageDeleted;
 
         /// <summary>
+        /// Event fired when a message is evicted from this channel's local <see cref="Messages"/>
+        /// list by the <see cref="MaxLocalMessages"/> cap. Local memory management only — the
+        /// message still exists in the server's channel history and is re-fetched by
+        /// <see cref="LoadOlderMessagesAsync"/> on demand.
+        /// </summary>
+        event StreamChannelMessageHandler MessageLocallyEvicted;
+
+        /// <summary>
         /// Event fired when a new <see cref="StreamReaction"/> was added to <see cref="IStreamMessage"/>
         /// </summary>
         event StreamMessageReactionHandler ReactionAdded;
@@ -315,6 +323,36 @@ namespace StreamChat.Core.StatefulModels
         /// Note that loading older messages does NOT trigger the <see cref="MessageReceived"/> event
         /// </summary>
         Task LoadOlderMessagesAsync();
+
+        /// <summary>
+        /// Cap on how many messages this channel retains in its local <see cref="Messages"/>
+        /// list. <c>0</c> = unlimited. A negative value (the initial state) means "inherit
+        /// <see cref="Configs.IStreamClientConfig.MaxChannelMessages"/>"; the getter always returns the
+        /// effective cap after that fallback.
+        ///
+        /// <para><b>Ordering.</b> Eviction always removes the OLDEST messages by
+        /// <see cref="IStreamMessage.CreatedAt"/> — never by list position (older history pages can sit
+        /// at the tail of <see cref="Messages"/> before sorting). Each evicted message is removed from
+        /// this list and the client-wide message cache, and <see cref="MessageLocallyEvicted"/> is raised
+        /// for it. Because only the oldest messages are removed, the cached window stays contiguous:
+        /// <see cref="LoadOlderMessagesAsync"/> pages backwards from the oldest message still in memory,
+        /// so evicted ranges are simply re-fetched on demand. (Removing an arbitrary mid-range message
+        /// would instead create a gap that pagination could never re-fetch.)</para>
+        ///
+        /// <para><b>Timing.</b> The cap is enforced when a live message is appended (a websocket
+        /// <c>message.new</c> / new-message notification, or the optimistic insert of a locally sent
+        /// message) and when this property is set to a positive value. It is deliberately NOT enforced
+        /// while merging the results of a channel query — so a history page loaded by
+        /// <see cref="LoadOlderMessagesAsync"/> stays in memory until the next live message arrives.</para>
+        ///
+        /// <para><b>Backscroll.</b> Pages loaded beyond the cap are therefore the first evicted once a
+        /// live message lands. A UI that keeps the user reading paged-in history should either copy the
+        /// messages out, or suspend the cap (set <c>0</c>) while the view is scrolled back and restore it
+        /// when the user navigates away (restoring trims immediately).</para>
+        ///
+        /// <para>Local memory management only — the server's channel history is never affected.</para>
+        /// </summary>
+        int MaxLocalMessages { get; set; }
 
         /// <summary>
         /// Update channel in a complete overwrite mode.

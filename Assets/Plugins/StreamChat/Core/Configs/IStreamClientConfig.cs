@@ -28,5 +28,20 @@ namespace StreamChat.Core.Configs
         /// ordering matters more than instant local feedback (e.g. a shared, broadcast-ordered feed).
         /// </summary>
         bool OptimisticMessageInsert { get; set; }
+
+        /// <summary>
+        /// Default cap on how many messages each channel retains in its local
+        /// <see cref="StatefulModels.IStreamChannel.Messages"/> list. <c>0</c> (default) means unlimited —
+        /// the pre-existing behavior, where a watched channel accumulates every received message for the
+        /// life of the watch. Set a positive value to bound local memory: when a live message is appended
+        /// and a channel's list exceeds the cap, the oldest messages by
+        /// <see cref="StatefulModels.IStreamMessage.CreatedAt"/> are evicted from local state (server
+        /// history is unaffected and evicted ranges are re-fetched by
+        /// <see cref="StatefulModels.IStreamChannel.LoadOlderMessagesAsync"/>).
+        /// Individual channels can override this via
+        /// <see cref="StatefulModels.IStreamChannel.MaxLocalMessages"/>; see that property for the full
+        /// eviction contract (timing, ordering, and backscroll interaction).
+        /// </summary>
+        int MaxChannelMessages { get; set; }
     }
 }

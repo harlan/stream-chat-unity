@@ -10,5 +10,8 @@
         public StreamLogLevel LogLevel { get; set; } = StreamLogLevel.FailureOnly;
 
         public bool OptimisticMessageInsert { get; set; } = true;
+
+        // 0 = unlimited (pre-existing behavior). See IStreamClientConfig.MaxChannelMessages.
+        public int MaxChannelMessages { get; set; } = 0;
     }
 }
